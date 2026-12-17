@@ -47,6 +47,15 @@ const normalizeUserType = (raw: any): UserType => {
   return 'B2C';
 };
 
+const readStoredSettings = (): Partial<AppSettings> => {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Partial<AppSettings> : {};
+  } catch {
+    return {};
+  }
+};
+
 const SettingsView: React.FC<SettingsViewProps> = ({
   onNav,
   authUser,
@@ -82,8 +91,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     const loadSettings = async () => {
       try {
-        const localRaw = localStorage.getItem(STORAGE_KEY);
-        const localSettings = localRaw ? JSON.parse(localRaw) : null;
+        const localSettings = readStoredSettings();
 
         const baseSettings: AppSettings = {
           displayName: authUser?.displayName || '',
@@ -105,7 +113,20 @@ const SettingsView: React.FC<SettingsViewProps> = ({
           }
         };
 
-        let merged = localSettings ? { ...baseSettings, ...localSettings } : baseSettings;
+        let merged = {
+          ...baseSettings,
+          ...localSettings,
+          notifications: {
+            orders: typeof localSettings.notifications?.orders === 'boolean' ? localSettings.notifications.orders : baseSettings.notifications.orders,
+            promos: typeof localSettings.notifications?.promos === 'boolean' ? localSettings.notifications.promos : baseSettings.notifications.promos,
+            stock: typeof localSettings.notifications?.stock === 'boolean' ? localSettings.notifications.stock : baseSettings.notifications.stock
+          },
+          appPreferences: {
+            language: localSettings.appPreferences?.language === 'en' ? 'en' : 'fr',
+            reducedMotion: localSettings.appPreferences?.reducedMotion === true,
+            dataSaver: localSettings.appPreferences?.dataSaver === true
+          } satisfies AppSettings['appPreferences']
+        };
 
         if (authUser?.uid) {
           const remoteData = await getUserData(authUser.uid);
@@ -145,8 +166,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   }, [authUser, userMode]);
 
   useEffect(() => {
-    if (isNativeNotificationSupported()) {
-      setNativePermission(Notification.permission);
+    // The Android native plugin may support notifications even when the WebView has no Web Notification API.
+    if (typeof globalThis.Notification !== 'undefined') {
+      setNativePermission(globalThis.Notification.permission);
     }
   }, []);
 
@@ -219,13 +241,18 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleEnableNativeNotifications = async () => {
-    const permission = await requestNativeNotificationPermission();
-    setNativePermission(permission);
-    if (permission === 'granted') {
-      sendNativeTestNotification('JuingoBIO', "Les notifications natives sont activées.");
-      onNotify('Notifications natives activées');
-    } else {
-      onNotify('Notifications refusées');
+    try {
+      const permission = await requestNativeNotificationPermission();
+      setNativePermission(permission);
+      if (permission === 'granted') {
+        sendNativeTestNotification('JuingoBIO', "Les notifications natives sont activées.");
+        onNotify('Notifications natives activées');
+      } else if (permission === 'denied') {
+        onNotify('Notifications refusées');
+      }
+    } catch (error) {
+      console.error('Impossible de demander l’autorisation de notification', error);
+      onNotify('Impossible d’activer les notifications pour le moment.');
     }
   };
 
